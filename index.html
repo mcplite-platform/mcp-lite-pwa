@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f5257">
+<meta name="description" content="MCP Lite: ใช้งานในเครื่องได้ทันที ไม่ต้องติดตั้ง ไม่ต้องเปิดคอมพิวเตอร์">
+<title>MCP Lite</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">ข้ามไปเนื้อหา</a>
+<header class="top">
+  <button class="menu-btn" id="menuBtn" aria-label="เปิดเมนู" aria-expanded="false" aria-controls="nav">☰</button>
+  <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28"><span>MCP Lite</span></div>
+  <div class="badges" id="badges" aria-live="polite"></div>
+</header>
+<div class="update-bar" id="updateBar" hidden></div>
+<div class="layout">
+  <nav id="nav" class="nav" aria-label="เมนูหลัก"></nav>
+  <main id="main" tabindex="-1"><p class="loading" id="boot">กำลังเปิด MCP Lite…</p></main>
+</div>
+<noscript><p class="loading">ต้องเปิด JavaScript เพื่อใช้ MCP Lite</p></noscript>
+</body>
+</html>
