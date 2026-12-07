@@ -6,7 +6,7 @@ import * as L from '../core/ledger.js';
 import { exportBundle, importBundle } from '../core/sync.js';
 import { createBackup, verifyBackup, restoreBackup, listSnapshots, getSnapshot } from '../core/backup.js';
 import { gate, WAKE_ON_LAN, HEARTBEAT_MAX_AGE_MS } from '../core/adapter.js';
-import { parseReceiverStatus, receiverVerdict, observationFor } from '../core/receivers.js';
+import { parseReceiverStatus, receiverVerdict, observationFor, runtimeLiveness, connectionStatus, executionAuthorization, controlEvidence, isLocalReceiver } from '../core/receivers.js';
 import { findConflicts, addClaim, removeClaim } from '../core/ports.js';
 import { measureBrowser, inferenceDuty, chooseModel, REFERENCE_MODELS, bytesNeeded } from '../core/resources.js';
 import { saveResearch, deleteResearch, searchResearch, importSkillPack, selectSkill, BUILTIN_RESEARCH } from '../core/library.js';
@@ -56,6 +56,19 @@ const STATE_TH = {
   SUCCEEDED: ['เสร็จแล้ว', 'ok'], FAILED: ['ไม่สำเร็จ', 'bad'], CANCELLED: ['ยกเลิก', 'muted'], EXECUTION_UNKNOWN: ['ไม่แน่ใจว่าเสร็จหรือไม่', 'warn'],
   RETRY_ELIGIBLE: ['ลองใหม่ได้', 'info'], CONFLICT: ['ข้อมูลขัดกัน รอตัดสิน', 'bad'], REFUSED: ['ถูกปฏิเสธ', 'bad'], BLOCKED: ['ถูกระงับ', 'bad'],
 };
+// run47: wording for the three separate receiver answers (display only).
+const CONNECTION_TH = { reachable: 'อ่านคิวได้', unreachable: 'อ่านคิวไม่ได้', unknown: 'ไม่มีข้อมูล' };
+const AUTH_TH = {
+  not_approved: 'ยังไม่อนุมัติ', denied_by_gate: 'ปิด (gate deny_all)', single_probe_only: 'เฉพาะ probe ที่อนุมัติหนึ่งรายการ',
+  read_only_window: 'อ่านอย่างเดียวแบบจำกัดเวลา', general: 'ไม่มี gate (งานทั่วไป)', unknown: 'ไม่ทราบ (ยังไม่มีรายงาน)',
+};
+// run49: where a Hold/Gate answer comes from, and the words for each value (display only).
+const EVIDENCE_TH = { local: 'จากไฟล์ในเครื่องนี้เมื่อ', build: 'รุ่นนี้ไม่มี gate (ตาม fingerprint)', report: 'ตามรายงานเมื่อ', none: 'ไม่มีหลักฐาน' };
+const GATE_TH = { deny_all: 'ปิดทั้งหมด (deny_all)', single_probe: 'probe เดียว', read_only_window: 'อ่านอย่างเดียวจำกัดเวลา', none: 'ไม่มี gate', unknown: 'ไม่ทราบ' };
+const HOLD_TH = { present: 'มี (หยุด watchdog)', absent: 'ไม่มี', unknown: 'ไม่ทราบ' };
+const RUNNER_TH = { closed: 'ปิด', open: 'เปิด', unknown: 'ไม่ทราบ' };
+const REPORT_TH = { passed: 'ผ่าน', completed: 'เสร็จ', failed: 'ไม่ผ่าน', error: 'ผิดพลาด', refused: 'ถูกปฏิเสธ', unknown: 'ไม่ทราบ' };
+const SNAPSHOT_OLD_MS = 30 * 60_000;
 const REASON_TH = {
   'HOLD:MCP_RUNTIME_MIGRATION=HOLD': 'ระบบเชื่อม Windows ยังอยู่ในสถานะพัก (MCP_RUNTIME_MIGRATION=HOLD)',
   'HOLD:OWNER_HOLD=PRESERVE': 'เจ้าของยังคงการพักระบบไว้ (OWNER_HOLD)',
@@ -221,12 +234,29 @@ async function pageConnect() {
     h('div', { class: 'row' }, h('button', { 'data-testid': 'receiver-import', onclick: () => doImportReceiverStatus() }, 'นำเข้าไฟล์สถานะเครื่อง')),
     snap ? [
       h('p', { class: 'small' }, `ข้อมูลเมื่อ ${fmtTime(snap.generated_at)} (${ago(now - Date.parse(snap.generated_at))} ที่แล้ว)` + (snap.host ? ` · tray ${snap.host.tray_state} · watchdog ${snap.host.watchdog_hold}` : '')),
+      (() => { const cs = connectionStatus(snap); return h('p', { class: 'small', 'data-testid': 'connection-status', 'data-state': cs.state },
+        'การเชื่อมต่อคิว: ' + (CONNECTION_TH[cs.state] || cs.state) + (cs.checked_at ? ' (ตรวจเมื่อ ' + fmtTime(cs.checked_at) + ')' : '')); })(),
+      (now - Date.parse(snap.generated_at) > SNAPSHOT_OLD_MS)
+        ? h('p', { class: 'note warn small', 'data-testid': 'snapshot-old' }, 'ไฟล์สถานะนี้เก่าแล้ว: ทุกค่าด้านล่างเป็นค่า ณ เวลาที่สร้างไฟล์ ไม่ใช่ตอนนี้') : null,
       h('table', {}, h('tbody', {}, snap.receivers.map((r) => {
         const v = receiverVerdict(r, now);
-        return h('tr', { 'data-receiver': r.receiver_id, 'data-verified': String(v.verified) },
+        const rl = runtimeLiveness(r, now);
+        const ev = controlEvidence(snap, r);
+        const local = isLocalReceiver(snap, r);
+        const rep = r.last_report;
+        return h('tr', { 'data-receiver': r.receiver_id, 'data-verified': String(v.verified), 'data-local': String(local) },
           h('td', {}, h('span', { class: 'badge ' + (v.verified ? 'ok' : 'bad') }, v.verified ? 'ผ่าน' : 'ไม่ผ่าน: ไม่ส่งคำสั่ง')),
-          h('td', { class: 'mono small' }, r.label || r.receiver_id.slice(0, 15) + '…'),
-          h('td', { class: 'small' }, 'สัญญาณล่าสุด ' + ago(v.age_ms) + ' ที่แล้ว'),
+          h('td', { class: 'mono small' }, (local ? 'เครื่องนี้ · ' : 'เครื่องอื่น · ') + (r.label || r.receiver_id.slice(0, 15) + '…'),
+            h('div', { class: 'muted', 'data-testid': 'receiver-build' }, (r.runtime_version || r.agent_version || 'รุ่น ?') + (r.build?.label ? ' · ' + r.build.label + (local ? ' (ตาม runtime proof ล่าสุด)' : '') : ' · build ไม่ทราบ')
+              + (local && snap.local.installed_build?.label ? ' · ติดตั้งอยู่ตอนนี้: ' + snap.local.installed_build.label : ''))),
+          h('td', { class: 'small', 'data-testid': 'heartbeat-time' }, r.last_seen_at ? 'สัญญาณล่าสุด ' + fmtTime(r.last_seen_at) + ' (' + ago(v.age_ms) + ' ที่แล้ว' + (v.fresh ? '' : ' · หมดอายุ') + ')' : 'สัญญาณล่าสุด: ไม่ทราบ'),
+          h('td', { class: 'small', 'data-testid': 'runtime-liveness', 'data-fresh': String(rl.fresh) }, rl.age_ms == null ? 'process: ไม่มีข้อมูล' : 'process ยังทำงาน ' + ago(rl.age_ms) + ' ที่แล้ว' + (rl.fresh ? '' : ' · หมดอายุ') + ' (ไม่ใช่สิทธิ์รับงาน)'),
+          (() => { const ea = executionAuthorization(r, snap); return h('td', { class: 'small', 'data-testid': 'execution-authorization', 'data-state': ea.state, 'data-source': ea.source },
+            'สิทธิ์รันงาน: ' + (AUTH_TH[ea.state] || ea.state) + ' · ' + (EVIDENCE_TH[ea.source] || ea.source) + (ea.observed_at ? ' ' + fmtTime(ea.observed_at) : '')); })(),
+          h('td', { class: 'small', 'data-testid': 'hold-gate', 'data-hold': ev.watchdog_hold, 'data-gate': ev.gate_mode, 'data-runner': ev.runner_gate },
+            'Hold: ' + (HOLD_TH[ev.watchdog_hold] || ev.watchdog_hold) + ' · Gate: ' + (GATE_TH[ev.gate_mode] || ev.gate_mode) + ' · Runner gate: ' + (RUNNER_TH[ev.runner_gate] || ev.runner_gate)),
+          h('td', { class: 'small', 'data-testid': 'last-report', 'data-status': rep ? rep.status : 'none' },
+            rep ? 'รายงานล่าสุด: ' + (rep.task || '?') + ' = ' + (REPORT_TH[rep.status] || rep.status) + (rep.ended_at ? ' (' + fmtTime(rep.ended_at) + ')' : ' (เวลาไม่ทราบ)') : 'รายงานล่าสุด: ไม่มีข้อมูล'),
           h('td', { class: 'small hide-sm' }, v.reasons.map((x) => REASON_TH[x] || x).join(' · ')));
       }))),
     ] : h('p', { class: 'muted small' }, 'ยังไม่มีข้อมูลสถานะเครื่อง'));
