@@ -8,7 +8,7 @@ import { createBackup, verifyBackup, restoreBackup, listSnapshots, getSnapshot }
 import { gate, WAKE_ON_LAN, HEARTBEAT_MAX_AGE_MS } from '../core/adapter.js';
 import { parseReceiverStatus, receiverVerdict, observationFor, runtimeLiveness, connectionStatus, executionAuthorization, controlEvidence, isLocalReceiver } from '../core/receivers.js';
 import { findConflicts, addClaim, removeClaim } from '../core/ports.js';
-import { measureBrowser, inferenceDuty, chooseModel, REFERENCE_MODELS, bytesNeeded } from '../core/resources.js';
+import { measureBrowser, inferenceDuty, chooseModel, REFERENCE_MODELS, bytesNeeded, storagePersistence, requestStoragePersistence } from '../core/resources.js';
 import { saveResearch, deleteResearch, searchResearch, importSkillPack, selectSkill, BUILTIN_RESEARCH } from '../core/library.js';
 import { runChecks, rebuildDedupe, markVerified } from '../core/checks.js';
 import { verifyChain } from '../core/audit.js';
@@ -538,12 +538,17 @@ async function swInfo() {
   return info;
 }
 
-async function pageRepair() {
+async function collectRepairChecks() {
   const checks = await runChecks(S.store, S.session);
   const sw = await swInfo();
   checks.push({ id: 'offline_ready', status: sw.controlled && sw.caches.some((c) => c.startsWith('mcplite-shell-')) ? 'PASS' : 'WARN', detail: sw.controlled ? 'service worker active; caches=' + sw.caches.join(',') : 'ยังไม่พร้อมออฟไลน์ (เปิดใหม่อีกครั้งเมื่อออนไลน์)' });
-  const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+  const persisted = await storagePersistence();
   checks.push({ id: 'storage_persisted', status: persisted ? 'PASS' : 'WARN', detail: persisted ? 'persisted' : 'ยังไม่ล็อก เบราว์เซอร์อาจลบข้อมูลเมื่อพื้นที่เต็ม — สำรองข้อมูลเสมอ' });
+  return checks;
+}
+
+async function pageRepair() {
+  const checks = await collectRepairChecks();
   const audit = await S.store.tx(['audit'], 'readonly', (t) => t.all('audit'));
   const NAME = { database_open: 'ฐานข้อมูลในเครื่อง', device_identity: 'ตัวตนอุปกรณ์', audit_chain: 'บันทึกการทำงาน (ต่อกันครบ)', dedupe_index: 'ดัชนีกันงานซ้ำ', task_payload_hash: 'ความถูกต้องของข้อมูลงาน', interrupted_tasks: 'งานที่ค้างจากการปิดกะทันหัน', needs_owner: 'งานที่รอคุณตัดสิน', offline_ready: 'พร้อมใช้งานออฟไลน์', storage_persisted: 'กันเบราว์เซอร์ลบข้อมูล' };
   const CL = { PASS: 'ok', WARN: 'warn', FAIL: 'bad' };
@@ -551,7 +556,7 @@ async function pageRepair() {
     h('h1', {}, 'ตรวจสอบและซ่อมระบบ'),
     h('div', { class: 'row' },
       h('button', { class: 'primary', 'data-testid': 'run-checks', onclick: async () => {
-        const c = await runChecks(S.store, S.session);
+        const c = await collectRepairChecks();
         const fail = c.filter((x) => x.status === 'FAIL').length;
         await markVerified(S.store, { pass: c.filter((x) => x.status === 'PASS').length, warn: c.filter((x) => x.status === 'WARN').length, fail });
         toast(fail ? 'พบปัญหา ' + fail + ' ข้อ' : 'ตรวจแล้ว ไม่พบปัญหาร้ายแรง'); rerender();
@@ -605,7 +610,7 @@ async function doRestore(text, out, skipConfirm = false) {
 window.__mcpliteRestore = (text) => doRestore(text, document.createElement('div'), true); // QA hook: same verify+restore path
 
 async function pageSettings() {
-  const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+  const persisted = await storagePersistence();
   const theme = h('select', { id: 'theme' }, ['auto', 'light', 'dark'].map((v) => h('option', { value: v, selected: (localStorage.getItem('mcplite-theme') || 'auto') === v }, { auto: 'ตามเครื่อง', light: 'สว่าง', dark: 'มืด' }[v])));
   theme.addEventListener('change', () => { localStorage.setItem('mcplite-theme', theme.value); applyTheme(); });
   return [
@@ -614,7 +619,7 @@ async function pageSettings() {
     h('div', { class: 'card' }, h('h2', {}, 'กันเบราว์เซอร์ลบข้อมูล'),
       h('p', {}, 'สถานะ: ', h('b', { 'data-testid': 'persist-state' }, persisted == null ? 'ไม่รองรับ' : persisted ? 'ล็อกแล้ว' : 'ยังไม่ล็อก')),
       h('p', { class: 'muted small' }, 'บางเบราว์เซอร์ (เช่น Safari) อาจลบข้อมูลของเว็บที่ไม่ได้เปิดใช้นานหรือไม่ได้เพิ่มไว้หน้าจอหลัก การล็อกไม่รับประกัน 100% ต้องสำรองข้อมูลเสมอ'),
-      h('button', { onclick: async () => { const ok = navigator.storage?.persist ? await navigator.storage.persist() : false; toast(ok ? 'ล็อกแล้ว' : 'เบราว์เซอร์ไม่อนุญาตตอนนี้'); rerender(); } }, 'ขอให้ล็อกข้อมูล')),
+      h('button', { 'data-testid': 'request-persistence', onclick: async () => { const outcome = await requestStoragePersistence(); toast(outcome === 'unknown' ? '\u0e22\u0e31\u0e07\u0e22\u0e37\u0e19\u0e22\u0e31\u0e19\u0e44\u0e21\u0e48\u0e44\u0e14\u0e49' : outcome === 'granted' ? 'ล็อกแล้ว' : 'เบราว์เซอร์ไม่อนุญาตตอนนี้'); rerender(); } }, 'ขอให้ล็อกข้อมูล')),
     h('div', { class: 'card' }, h('h2', {}, 'ล้างข้อมูลทั้งหมดในเครื่องนี้'),
       h('p', {}, 'จะลบงาน บันทึก และกุญแจของเครื่องนี้ ทำแล้วย้อนกลับไม่ได้ ถ้าไม่มีไฟล์สำรอง'),
       h('button', { class: 'danger', onclick: async () => {

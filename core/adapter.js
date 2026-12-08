@@ -32,10 +32,10 @@ export function gate(cfg, obs, capability, now = Date.now()) {
   if (!obs) reasons.push('HOST_NOT_SEEN');
   else {
     if (!cfg?.expected_receiver || obs.receiver_id !== cfg.expected_receiver) reasons.push('HOST_IDENTITY_MISMATCH');
-    if (!obs.heartbeat_at || now - obs.heartbeat_at > HEARTBEAT_MAX_AGE_MS) reasons.push('HEARTBEAT_STALE');
-    else if (obs.heartbeat_at - now > 5 * 60_000) reasons.push('HEARTBEAT_IN_FUTURE');
+    if (!Number.isFinite(obs.heartbeat_at) || obs.heartbeat_at <= 0 || now - obs.heartbeat_at > HEARTBEAT_MAX_AGE_MS) reasons.push('HEARTBEAT_STALE');
+    else if (obs.heartbeat_at > now) reasons.push('HEARTBEAT_IN_FUTURE');
     if (!obs.capabilities?.includes(capability)) reasons.push('HOST_LACKS_CAPABILITY');
-    if (obs.approval !== undefined && obs.approval !== 'approved') reasons.push('RECEIVER_NOT_APPROVED');
+    if (obs.approval !== 'approved') reasons.push('RECEIVER_NOT_APPROVED');
   }
   return { ok: reasons.length === 0, reasons, checked_at: new Date(now).toISOString() };
 }

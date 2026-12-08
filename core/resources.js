@@ -42,6 +42,25 @@ export function tokensPerBatteryPercent(mah, volts, eTok) {
   return (0.01 * mah * 3.6 * volts) / eTok;
 }
 
+// A rejected or unavailable API is unknown, not a granted persistence promise.
+export async function storagePersistence(nav = globalThis.navigator) {
+  try {
+    if (typeof nav?.storage?.persisted !== 'function') return null;
+    const value = await nav.storage.persisted();
+    return typeof value === 'boolean' ? value : null;
+  } catch { return null; }
+}
+
+// Called only after the user's explicit request. Confirm the resulting state separately.
+export async function requestStoragePersistence(nav = globalThis.navigator) {
+  try {
+    if (typeof nav?.storage?.persist !== 'function') return 'unknown';
+    const granted = await nav.storage.persist();
+    if (granted !== true) return granted === false ? 'denied' : 'unknown';
+    return (await storagePersistence(nav)) === true ? 'granted' : 'unknown';
+  } catch { return 'unknown'; }
+}
+
 // Browser-side measurements. Each value is null when the API does not exist.
 export async function measureBrowser(nav = globalThis.navigator) {
   const out = {
@@ -59,8 +78,8 @@ export async function measureBrowser(nav = globalThis.navigator) {
   } catch { /* not allowed */ }
   try {
     if (nav?.storage?.estimate) { const e = await nav.storage.estimate(); out.storage_usage = e.usage ?? null; out.storage_quota = e.quota ?? null; }
-    if (nav?.storage?.persisted) out.storage_persisted = await nav.storage.persisted();
   } catch { /* not allowed */ }
+  out.storage_persisted = await storagePersistence(nav);
   return out;
 }
 

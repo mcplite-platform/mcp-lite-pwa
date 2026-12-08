@@ -9,15 +9,15 @@
  *  4. The new version waits until the user presses "update" (SKIP_WAITING) so an open
  *     page never mixes files of two versions.
  * The worker only handles same-origin GET requests. It never caches anything else. */
-const BUILD_ID = "0.1.0-bbf6ed6b83a5";
+const BUILD_ID = "0.1.0-45ba2f6e6dfe";
 const ASSETS = [
  {
   "url": "build-info.json",
-  "sha256": "de122afa1089bb8da9278f95f684fc11047e3aec4d170b8bb189cfd40752f2f3"
+  "sha256": "8ed8585f1a7cdcef35ecc6a98b5ae9e9082f861e26f87eaed1b3026aee073fc1"
  },
  {
   "url": "core/adapter.js",
-  "sha256": "8c3b60f868370a8e40b72e5edff3f75b2094955688746fce43e3511a978d923d"
+  "sha256": "8d6bd4275dd90435563999ea14cfe0f58e226babfd01a6b393a521c749cfe914"
  },
  {
   "url": "core/audit.js",
@@ -57,11 +57,11 @@ const ASSETS = [
  },
  {
   "url": "core/receivers.js",
-  "sha256": "007a15efa68b9a8c45f712a76659f8de5aefcf8db9700e3d0051238b485d5d61"
+  "sha256": "5066cfcf9b2c1b96b74a2f5edf10fd60291137cfa9f47d8a81919cc85d06c9a7"
  },
  {
   "url": "core/resources.js",
-  "sha256": "bb318aea31a6864dc214852e6b2ea0ca774b2b7e4d8fcf95333b3962fa3e91ff"
+  "sha256": "0391381f767572a4eca0dfbbbf912494bac655e8ff03f379344f709afac1d078"
  },
  {
   "url": "core/store.js",
@@ -101,7 +101,7 @@ const ASSETS = [
  },
  {
   "url": "js/app.js",
-  "sha256": "58e10e10f2238f920e4b9f571da29fe7e0bc5ea4b4e6a40eb4121e39fab6803b"
+  "sha256": "1ca32c90c9a572f04b7707509da1b67027544825ff6aaa3298e7cef3c61f05c6"
  },
  {
   "url": "manifest.webmanifest",

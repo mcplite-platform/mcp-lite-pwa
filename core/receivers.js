@@ -11,7 +11,15 @@ const MAX_RECEIVERS = 32;
 export const CLOCK_SKEW_MS = 5 * 60_000;
 
 function isoMs(v) {
-  if (typeof v !== 'string') return null;
+  // Validate the Gregorian fields before Date.parse can normalize impossible dates.
+  if (typeof v !== 'string' || v.length > 40) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(v);
+  if (!m) return null;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > days[month-1] ||
+      hour > 23 || minute > 59 || second > 59) return null;
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? ms : null;
 }
@@ -31,8 +39,11 @@ export function parseReceiverStatus(text, now = Date.now()) {
   if (!Array.isArray(d.receivers) || d.receivers.length > MAX_RECEIVERS) errors.push('BAD_RECEIVERS');
   if (errors.length) return { ok: false, errors };
   const receivers = [];
+  const seenIds = new Set();
   for (const r of d.receivers) {
-    if (!r || !ID_RE.test(r.receiver_id || '')) return { ok: false, errors: ['BAD_RECEIVER_ID'] };
+    if (!r || typeof r.receiver_id !== 'string' || !ID_RE.test(r.receiver_id)) return { ok: false, errors: ['BAD_RECEIVER_ID'] };
+    if (seenIds.has(r.receiver_id)) return { ok: false, errors: ['DUPLICATE_RECEIVER_ID'] };
+    seenIds.add(r.receiver_id);
     const seen = isoMs(r.last_seen_at);
     if (seen !== null && seen - gen > CLOCK_SKEW_MS) return { ok: false, errors: ['HEARTBEAT_AFTER_SNAPSHOT'] };
     // A bad runtime time only blanks this receiver's display field: it never rejects the
@@ -115,8 +126,10 @@ export function controlEvidence(snapshot, r) {
     const l = snapshot.local;
     return { source: 'local', as_of: snapshot.generated_at, gate_mode: l.gate_mode, runner_gate: l.runner_gate, watchdog_hold: l.watchdog_hold };
   }
-  if (r.build?.gate_capable === false) {
-    return { source: 'build', as_of: r.runtime_seen_at ?? null, gate_mode: 'none', runner_gate: 'unknown', watchdog_hold: 'unknown' };
+  const runtimeAt = isoMs(r.runtime_seen_at);
+  const generatedAt = isoMs(snapshot?.generated_at);
+  if (r.build?.gate_capable === false && runtimeAt !== null && generatedAt !== null && runtimeAt <= generatedAt) {
+    return { source: 'build', as_of: r.runtime_seen_at, gate_mode: 'none', runner_gate: 'unknown', watchdog_hold: 'unknown' };
   }
   if (r.execution_gate) {
     return { source: 'report', as_of: r.execution_gate.observed_at, gate_mode: r.execution_gate.mode, runner_gate: 'unknown', watchdog_hold: 'unknown' };
@@ -126,9 +139,10 @@ export function controlEvidence(snapshot, r) {
 function parseGateObservation(g, gen) {
   if (!g || typeof g !== 'object') return null;
   const at = isoMs(g.observed_at);
+  const dated = at !== null && gen !== null && at <= gen;
   return {
-    mode: GATE_MODES.includes(g.mode) ? g.mode : 'unknown',
-    observed_at: at !== null && (gen === null || at - gen <= CLOCK_SKEW_MS) && typeof g.observed_at === 'string' && g.observed_at.length <= 40 ? g.observed_at : null,
+    mode: dated && GATE_MODES.includes(g.mode) ? g.mode : 'unknown',
+    observed_at: dated ? g.observed_at : null,
   };
 }
 
@@ -164,17 +178,17 @@ export function receiverVerdict(r, now = Date.now()) {
   const age = seen === null ? null : now - seen;
   const reasons = [];
   if (age === null) reasons.push('HOST_NOT_SEEN');
-  else if (age < -CLOCK_SKEW_MS) reasons.push('HEARTBEAT_IN_FUTURE');   // independent QA F1: a future time is never fresh
+  else if (age < 0) reasons.push('HEARTBEAT_IN_FUTURE');   // independent QA F1: a future time is never fresh
   else if (age > HEARTBEAT_MAX_AGE_MS) reasons.push('HEARTBEAT_STALE');
   if (r.approval !== 'approved') reasons.push('RECEIVER_NOT_APPROVED');
-  return { receiver_id: r.receiver_id, age_ms: age, fresh: age !== null && age >= -CLOCK_SKEW_MS && age <= HEARTBEAT_MAX_AGE_MS, verified: reasons.length === 0, reasons };
+  return { receiver_id: r.receiver_id, age_ms: age, fresh: age !== null && age >= 0 && age <= HEARTBEAT_MAX_AGE_MS, verified: reasons.length === 0, reasons };
 }
 
 // Runtime liveness for display: never feeds receiverVerdict(), observationFor() or gate().
 export function runtimeLiveness(r, now = Date.now()) {
   const seen = isoMs(r.runtime_seen_at);
   const age = seen === null ? null : now - seen;
-  const fresh = age !== null && age >= -CLOCK_SKEW_MS && age <= HEARTBEAT_MAX_AGE_MS;
+  const fresh = age !== null && age >= 0 && age <= HEARTBEAT_MAX_AGE_MS;
   return { age_ms: age, fresh, execution_authorized: false };
 }
 
